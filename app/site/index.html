@@ -3,47 +3,249 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Connexion</title>
+    <title>CyberLab Shop</title>
     <style>
-      body { font-family: Arial, sans-serif; margin: 2rem; }
-      form { max-width: 320px; display: grid; gap: 0.75rem; }
-      input { padding: 0.6rem; }
-      button { padding: 0.7rem; cursor: pointer; }
-      #message { margin-top: 1rem; }
+      :root { --border: #d0d7de; --muted: #57606a; --accent: #0969da; --danger: #cf222e; }
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, Arial, sans-serif; margin: 0; color: #1f2328; background: #f6f8fa; }
+      header { display: flex; justify-content: space-between; align-items: center; padding: 0.8rem 1.5rem; background: #24292f; color: #fff; }
+      header h1 { font-size: 1.2rem; margin: 0; }
+      main { max-width: 960px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1.2rem; }
+      section { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.2rem; }
+      h2 { font-size: 1.05rem; margin: 0 0 0.8rem; }
+      form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+      input, textarea, button { font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; }
+      textarea { width: 100%; min-height: 4rem; }
+      button { cursor: pointer; background: var(--accent); color: #fff; border-color: var(--accent); }
+      button.secondary { background: #fff; color: #1f2328; border-color: var(--border); }
+      button.danger { background: #fff; color: var(--danger); border-color: var(--danger); }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+      .muted { color: var(--muted); font-size: 0.9rem; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+      .note { border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem; margin-top: 0.6rem; }
+      .note p { white-space: pre-wrap; margin: 0.3rem 0; }
+      #message { min-height: 1.2rem; }
+      #message.error { color: var(--danger); }
+      [hidden] { display: none !important; }
+      @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body>
-    <h1>Connexion</h1>
-    <form id="login-form">
-      <input id="login" name="login" type="text" placeholder="login" required />
-      <input id="password" name="password" type="password" placeholder="password" required />
-      <button type="submit">Se connecter</button>
-    </form>
-    <div id="message"></div>
+    <header>
+      <h1>CyberLab Shop</h1>
+      <div id="session" hidden>
+        <span id="whoami"></span>
+        <button id="logout" class="secondary" type="button">Déconnexion</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="message" role="status"></div>
+
+      <div id="auth" class="grid2">
+        <section>
+          <h2>Connexion</h2>
+          <form id="login-form">
+            <input name="login" placeholder="login" autocomplete="username" required />
+            <input name="password" type="password" placeholder="mot de passe" autocomplete="current-password" required />
+            <button type="submit">Se connecter</button>
+          </form>
+        </section>
+        <section>
+          <h2>Créer un compte</h2>
+          <form id="register-form">
+            <input name="login" placeholder="login (3-32 caractères)" autocomplete="username" required />
+            <input name="password" type="password" placeholder="mot de passe (8 caractères min.)" autocomplete="new-password" required />
+            <button type="submit">S'inscrire</button>
+          </form>
+        </section>
+      </div>
+
+      <section>
+        <h2>Catalogue</h2>
+        <form id="search-form">
+          <input name="q" placeholder="rechercher un produit" />
+          <button type="submit">Rechercher</button>
+        </form>
+        <table>
+          <thead><tr><th>Produit</th><th>Description</th><th>Prix</th><th>Stock</th></tr></thead>
+          <tbody id="products"></tbody>
+        </table>
+      </section>
+
+      <section id="notes-section" hidden>
+        <h2>Mes notes</h2>
+        <form id="note-form">
+          <input name="title" placeholder="titre" maxlength="200" required />
+          <textarea name="content" placeholder="contenu" maxlength="5000"></textarea>
+          <button type="submit">Ajouter</button>
+        </form>
+        <div id="notes"></div>
+      </section>
+
+      <section id="admin-section" hidden>
+        <h2>Administration des comptes</h2>
+        <table>
+          <thead><tr><th>Login</th><th>Rôle</th><th>Notes</th><th>Créé le</th><th></th></tr></thead>
+          <tbody id="users"></tbody>
+        </table>
+      </section>
+    </main>
 
     <script>
+      const state = { token: sessionStorage.getItem('token'), user: null };
+      const $ = (id) => document.getElementById(id);
 
-      const form = document.getElementById('login-form');
-      const message = document.getElementById('message');
+      function el(tag, text, attrs = {}) {
+        const node = document.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        Object.assign(node, attrs);
+        return node;
+      }
 
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const payload = {
-          login: document.getElementById('login').value,
-          password: document.getElementById('password').value,
-        };
+      function showMessage(text, isError = false) {
+        $('message').textContent = text;
+        $('message').className = isError ? 'error' : '';
+      }
 
-        const response = await fetch('/api/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+      async function api(path, { method = 'GET', body } = {}) {
+        const headers = {};
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+        const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+        const data = response.status === 204 ? null : await response.json().catch(() => null);
+        if (response.status === 401 && state.token) {
+          logout();
+          throw new Error('Session expirée, reconnectez-vous.');
+        }
+        if (!response.ok) throw new Error((data && data.error) || `erreur ${response.status}`);
+        return data;
+      }
+
+      function formData(form) {
+        return Object.fromEntries(new FormData(form).entries());
+      }
+
+      async function loadProducts(query = '') {
+        const data = await api(`/api/products?q=${encodeURIComponent(query)}`);
+        const rows = data.items.map((p) => {
+          const tr = el('tr');
+          tr.append(el('td', p.name), el('td', p.description), el('td', `${p.price.toFixed(2)} €`), el('td', p.stock));
+          return tr;
         });
+        if (!rows.length) {
+          const empty = el('tr');
+          empty.append(el('td', 'Aucun produit.', { colSpan: 4 }));
+          rows.push(empty);
+        }
+        $('products').replaceChildren(...rows);
+      }
 
-        const data = await response.json();
-        message.textContent = response.ok
-          ? `Connexion réussie pour ${data.login}`
-          : data.error || 'Erreur de connexion';
-      });
+      async function loadNotes() {
+        const data = await api('/api/notes');
+        const items = data.items.map((note) => {
+          const box = el('div', undefined, { className: 'note' });
+          const remove = el('button', 'Supprimer', { className: 'danger', type: 'button' });
+          remove.addEventListener('click', () => run(async () => {
+            await api(`/api/notes/${note.id}`, { method: 'DELETE' });
+            await loadNotes();
+          }));
+          box.append(el('strong', note.title), el('p', note.content), el('div', new Date(note.created_at).toLocaleString('fr-FR'), { className: 'muted' }), remove);
+          return box;
+        });
+        $('notes').replaceChildren(...(items.length ? items : [el('p', 'Aucune note.', { className: 'muted' })]));
+      }
+
+      async function loadUsers() {
+        const data = await api('/api/admin/users');
+        const rows = data.items.map((user) => {
+          const tr = el('tr');
+          const actions = el('td');
+          if (user.login !== state.user.login) {
+            const nextRole = user.role === 'admin' ? 'user' : 'admin';
+            const toggle = el('button', user.role === 'admin' ? 'Rétrograder' : 'Promouvoir admin', { className: 'secondary', type: 'button' });
+            toggle.addEventListener('click', () => run(async () => {
+              await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: { role: nextRole } });
+              await loadUsers();
+            }));
+            const remove = el('button', 'Supprimer', { className: 'danger', type: 'button' });
+            remove.addEventListener('click', () => run(async () => {
+              if (!confirm(`Supprimer le compte ${user.login} ?`)) return;
+              await api(`/api/admin/users/${user.id}`, { method: 'DELETE' });
+              await loadUsers();
+            }));
+            actions.append(toggle, ' ', remove);
+          }
+          tr.append(el('td', user.login), el('td', user.role), el('td', user.notes), el('td', user.created_at ? new Date(user.created_at).toLocaleDateString('fr-FR') : ''), actions);
+          return tr;
+        });
+        $('users').replaceChildren(...rows);
+      }
+
+      async function refreshSession() {
+        const loggedIn = Boolean(state.token);
+        if (loggedIn) state.user = await api('/api/me');
+        const isAdmin = loggedIn && state.user && state.user.role === 'admin';
+        $('auth').hidden = loggedIn;
+        $('session').hidden = !loggedIn;
+        $('notes-section').hidden = !loggedIn;
+        $('admin-section').hidden = !isAdmin;
+        $('whoami').textContent = loggedIn ? `${state.user.login} (${state.user.role}) ` : '';
+        if (loggedIn) await loadNotes();
+        if (isAdmin) await loadUsers();
+      }
+
+      function logout(text = '') {
+        state.token = null;
+        state.user = null;
+        sessionStorage.removeItem('token');
+        showMessage(text, Boolean(text));
+        refreshSession();
+      }
+
+      async function run(action) {
+        try {
+          await action();
+        } catch (error) {
+          showMessage(error.message, true);
+        }
+      }
+
+      $('login-form').addEventListener('submit', (event) => run(async () => {
+        event.preventDefault();
+        const data = await api('/api/login', { method: 'POST', body: formData(event.target) });
+        state.token = data.token;
+        sessionStorage.setItem('token', data.token);
+        event.target.reset();
+        showMessage(`Connexion réussie pour ${data.login}`);
+        await refreshSession();
+      }));
+
+      $('register-form').addEventListener('submit', (event) => run(async () => {
+        event.preventDefault();
+        const data = await api('/api/register', { method: 'POST', body: formData(event.target) });
+        event.target.reset();
+        showMessage(`Compte ${data.login} créé, vous pouvez vous connecter.`);
+      }));
+
+      $('search-form').addEventListener('submit', (event) => run(async () => {
+        event.preventDefault();
+        await loadProducts(formData(event.target).q);
+      }));
+
+      $('note-form').addEventListener('submit', (event) => run(async () => {
+        event.preventDefault();
+        await api('/api/notes', { method: 'POST', body: formData(event.target) });
+        event.target.reset();
+        await loadNotes();
+      }));
+
+      $('logout').addEventListener('click', () => logout());
+
+      // indépendants : une erreur sur le catalogue ne doit pas empêcher de restaurer la session
+      run(() => loadProducts());
+      run(refreshSession);
     </script>
   </body>
 </html>

@@ -1,3 +1,24 @@
+<!--
+  Décodeurs CyberLab. L'agent lit les logs JSON des conteneurs Docker, par exemple :
+    {"log":"cyberlab-api event=login_failure srcip=... status=401 target=-\n","stream":"stdout","time":"..."}
+  Le décodeur "json" de Wazuh reconnaît le début {" ; ses enfants ci-dessous analysent la suite.
+  Le premier enfant dont le prematch correspond est retenu : cyberlab-api doit rester AVANT
+  web-accesslog-docker, dont le prematch accepte toutes les lignes de log Docker.
+-->
+
+<!-- Événements de sécurité de l'API Flask (format défini dans app/api/security_log.py) -->
+<decoder name="cyberlab-api">
+    <parent>json</parent>
+    <use_own_name>true</use_own_name>
+
+    <prematch offset="after_parent">^log":"cyberlab-api </prematch>
+
+    <regex offset="after_prematch">^event=(\S+) srcip=(\S+) user=(\S+) method=(\w+) path=(\S+) status=(\d+) target=(\S+)\\n"</regex>
+
+    <order>action,srcip,dstuser,protocol,url,status,extra_data</order>
+</decoder>
+
+<!-- Logs d'accès nginx (format "combined") -->
 <decoder name="web-accesslog-docker">
     <parent>json</parent>
     <type>web-log</type>

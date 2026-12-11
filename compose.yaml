@@ -1,3 +1,12 @@
+# Wazuh lit les journaux de l'API et de nginx dans les fichiers *-json.log de Docker :
+# le pilote json-file est imposé ici, quel que soit le pilote par défaut du démon
+# (Docker Desktop peut utiliser "local", dont le format binaire est illisible pour Wazuh).
+x-json-logs: &json-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -9,21 +18,37 @@ services:
       DB_HOST: ${DB_HOST}
       DB_PORT: ${DB_PORT}
       DB_NAME: ${POSTGRES_DB}
+      SECRET_KEY: ${SECRET_KEY:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-12345}
+      TOKEN_TTL: ${TOKEN_TTL:-3600}
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *json-logs
     networks:
       - monitoring
 
   nginx:
     build:
       context: ./nginx
+    # 127.0.0.1 par défaut : sur un serveur, y accéder par un tunnel SSH (voir README)
     ports:
-      - "8080:80"
+      - "${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8080}:80"
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     volumes:
       - ./app/site:/usr/share/nginx/html:ro
       - nginx_logs:/var/log/nginx
+    restart: unless-stopped
+    logging: *json-logs
     networks:
       - monitoring
       - attack
@@ -34,9 +59,18 @@ services:
     container_name: cyberlab-kali
     stdin_open: true
     tty: true
+    environment:
+      KALI_SSH_PUBKEY: ${KALI_SSH_PUBKEY:-}
+    volumes:
+      # le dossier personnel (scripts, notes, historique) survit à la recréation du conteneur
+      - kali_home:/root
+    # SSH par clé uniquement ; par défaut sur la boucle locale du serveur (voir README)
+    ports:
+      - "${KALI_SSH_BIND:-127.0.0.1}:${KALI_SSH_PORT:-2222}:22"
     cap_add:
     - NET_RAW
     - NET_ADMIN
+    restart: unless-stopped
     networks:
       - attack
 
@@ -51,14 +85,20 @@ services:
       POSTGRES_INITDB_ARGS: ${POSTGRES_INITDB_ARGS}
     volumes:
       - ./db/init/my-postgres.conf:/etc/postgresql/postgresql.conf:ro
-      - ./db/init/init-db:/docker-entrypoint-initdb.d:ro
       - postgres_data:/var/lib/postgresql
     command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
     networks:
       - monitoring
 
 volumes:
   postgres_data:
+  kali_home:
   nginx_logs:
     name: cyberlab_nginx_logs
 

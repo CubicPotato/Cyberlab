@@ -1,7 +1,7 @@
 FROM kalilinux/kali-rolling
 
-RUN apt update && \
-    apt install -y \
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
         curl \
         nmap \
         netcat-openbsd \
@@ -9,8 +9,28 @@ RUN apt update && \
         iproute2 \
         iputils-ping \
         wget \
-        net-tools && \
+        net-tools \
+        openssh-server && \
     apt-get clean && \
-    rm -rf /var/lib/apt/lists[]
+    rm -rf /var/lib/apt/lists/*
 
+# SSH : connexion root par clé uniquement, jamais par mot de passe.
+# Les clés d'hôte générées par apt sont supprimées : elles seraient figées dans l'image
+# et changeraient à chaque build. L'entrypoint en crée une au premier démarrage dans
+# /root (volume kali_home), elle reste donc la même tant que le volume existe.
+RUN rm -f /etc/ssh/ssh_host_* && \
+    mkdir -p /run/sshd /root/.ssh && \
+    chmod 700 /root/.ssh && \
+    printf '%s\n' \
+        'PermitRootLogin prohibit-password' \
+        'PasswordAuthentication no' \
+        'KbdInteractiveAuthentication no' \
+        'HostKey /root/.ssh/host_keys/ssh_host_ed25519_key' \
+        > /etc/ssh/sshd_config.d/cyberlab.conf
+
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+# retire d'éventuelles fins de ligne Windows (dépôt cloné sous Windows)
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["/bin/bash"]

@@ -1,0 +1,2 @@
+# scripts exécutés dans des conteneurs Linux : toujours en fins de ligne LF
+*.sh text eol=lf

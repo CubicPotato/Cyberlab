@@ -8,8 +8,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . ./
+COPY api ./api
+COPY entrypoint.sh /usr/local/bin/cyberlab-api
+# retire d'éventuelles fins de ligne Windows (dépôt cloné sous Windows)
+RUN sed -i 's/\r$//' /usr/local/bin/cyberlab-api && chmod 755 /usr/local/bin/cyberlab-api
+
+RUN useradd --system --no-create-home cyberlab
+USER cyberlab
 
 EXPOSE 8000
 
-CMD ["python", "-m", "flask", "--app", "api", "run", "--host", "0.0.0.0", "--port", "8000"]
+# génère SECRET_KEY si besoin, lance init-db puis gunicorn (voir entrypoint.sh)
+CMD ["cyberlab-api"]
