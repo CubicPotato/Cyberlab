@@ -10,11 +10,21 @@ RUN apt-get update && \
         iputils-ping \
         wget \
         net-tools \
+        libcap2-bin \
         openssh-server && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# SSH : connexion root par clé uniquement, jamais par mot de passe.
+# Le conteneur n'a que NET_RAW (pas de NET_ADMIN, voir compose.yaml). Un binaire dont les
+# capacités de fichier en demandent davantage refuse de démarrer ("Operation not permitted") :
+# c'est le cas de nmap (cap_net_admin). Les outils tournent en root, ces capacités de fichier
+# sont donc inutiles : on les retire de tous les binaires installés ci-dessus.
+RUN getcap -r /usr 2>/dev/null | while read -r file _; do setcap -r "$file"; done && \
+    test -z "$(getcap -r /usr 2>/dev/null)"
+
+# SSH : connexion root par clé uniquement, jamais par mot de passe, et uniquement sur
+# 127.0.0.1 : on y arrive par "docker exec ... nc 127.0.0.1 22" (ProxyCommand), jamais
+# par le réseau star_wars.
 # Les clés d'hôte générées par apt sont supprimées : elles seraient figées dans l'image
 # et changeraient à chaque build. L'entrypoint en crée une au premier démarrage dans
 # /root (volume kali_home), elle reste donc la même tant que le volume existe.
@@ -22,6 +32,7 @@ RUN rm -f /etc/ssh/ssh_host_* && \
     mkdir -p /run/sshd /root/.ssh && \
     chmod 700 /root/.ssh && \
     printf '%s\n' \
+        'ListenAddress 127.0.0.1' \
         'PermitRootLogin prohibit-password' \
         'PasswordAuthentication no' \
         'KbdInteractiveAuthentication no' \

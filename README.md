@@ -7,7 +7,7 @@ Ce dépôt contient une collection de services Docker destinés à construire un
 - Une API Flask (service `app`) : comptes avec rôles (`user` / `admin`), jetons d'accès, catalogue de produits avec recherche, notes privées et administration des comptes. Chaque événement de sécurité (connexion, accès refusé, changement de rôle...) est journalisé pour Wazuh.
 - Une page web (« CyberLab Shop ») qui utilise toute l'API, servie par un reverse-proxy `nginx` qui transmet `/api/` vers l'API.
 - Un service `db` PostgreSQL dont le schéma et les données de démonstration sont créés par l'API.
-- Un conteneur `kali` (image Kali Linux) pour simuler une machine d'attaque dans le réseau `attack`, accessible en SSH depuis un autre poste.
+- Un conteneur `kali` (image Kali Linux) pour simuler une machine d'attaque, enfermé dans le réseau isolé `star_wars` (ni Internet, ni réseau local), accessible en SSH depuis un autre poste.
 - Un dossier `monitoring/` proposant un déploiement Wazuh (stack de surveillance) en mode single-node, avec des décodeurs et des règles de détection propres au laboratoire.
 
 Ce README présente l'architecture, l'installation (en local ou sur un serveur), l'utilisation et les tests du projet.
@@ -37,12 +37,12 @@ Le fichier de composition principal est [compose.yaml](compose.yaml). Il défini
 | `nginx` | `monitoring_network`, `star_wars` (attack) | `127.0.0.1:8080 → 80` | Seul point d'entrée web : sert la page et proxifie `/api/` vers `app:8000` |
 | `app`   | `monitoring_network` | aucun | API Flask servie par `gunicorn`, écoute sur `8000` en interne |
 | `db`    | `monitoring_network` | aucun | PostgreSQL 18, écoute sur `5432` en interne |
-| `kali`  | `star_wars` (attack) | `127.0.0.1:2222 → 22` | Machine d'attaque (SSH par clé), ne voit que `nginx` |
+| `kali`  | `star_wars` (attack) uniquement | aucun (SSH via `docker exec`) | Machine d'attaque : ne voit que `nginx`, ni Internet ni le réseau local |
 
 | Réseau | Nom Docker | Contenu |
 |--------|------------|---------|
 | `monitoring` | `monitoring_network` | `nginx`, `app`, `db` et la stack Wazuh (voir [Monitoring](#monitoring-wazuh)) |
-| `attack` | `star_wars` | `kali` et `nginx` |
+| `attack` | `star_wars` | `kali` et `nginx`. Réseau **interne** : rien n'en sort (voir [Isolement de Kali](#isolement-de-kali)) |
 
 | Volume | Usage |
 |--------|-------|
@@ -52,7 +52,7 @@ Le fichier de composition principal est [compose.yaml](compose.yaml). Il défini
 
 Les ports de l'API (`8000`) et de PostgreSQL (`5432`) ne sont **volontairement pas publiés** sur l'hôte : l'API n'est joignable qu'à travers `nginx`, et la base uniquement depuis le réseau interne. Cela garantit que le seul chemin d'attaque depuis Kali passe par `nginx`, là où le trafic est journalisé et surveillé par Wazuh.
 
-Les ports publiés (`nginx`, SSH de Kali, et ceux de la stack Wazuh) sont liés par défaut à `127.0.0.1` : sur un serveur, rien n'est exposé sur Internet et on y accède par un tunnel SSH (voir [Déploiement sur un serveur](#déploiement-sur-un-serveur)). Les variables `NGINX_BIND`, `KALI_SSH_BIND` et `DASHBOARD_BIND` permettent de changer ce comportement.
+Les ports publiés (`nginx` et ceux de la stack Wazuh) sont liés par défaut à `127.0.0.1` : sur un serveur, rien n'est exposé sur Internet et on y accède par un tunnel SSH (voir [Déploiement sur un serveur](#déploiement-sur-un-serveur)). Les variables `NGINX_BIND` et `DASHBOARD_BIND` permettent de changer ce comportement. Kali n'a aucun port publié.
 
 Diagramme d'architecture (Mermaid)
 
@@ -84,6 +84,7 @@ graph LR
 
     MON -->|Monitoring| NGNX2
     MON -->|Événements de sécurité| API
+    KALI -. bloqué .-x OUT["Internet, box, réseau local"]
 
     style internal fill:#457FD6,stroke:#1565c0,stroke-width:4px,color:#000
     style attack fill:#AD2B3E,stroke:#b71c1c,stroke-width:4px,color:#000
@@ -171,17 +172,15 @@ Host cyberlab
     LocalForward 8443 127.0.0.1:443    # dashboard Wazuh
 
 Host cyberlab-kali
-    HostName 127.0.0.1
-    Port 2222
     User root
-    ProxyJump cyberlab
+    ProxyCommand ssh -o ClearAllForwardings=yes cyberlab docker exec -i cyberlab-kali nc 127.0.0.1 22
     HostKeyAlias cyberlab-kali
 ```
 
 Utilisation :
 
 - `ssh cyberlab` ouvre une session sur le serveur et les tunnels ; tant qu'elle reste ouverte : application sur `http://localhost:8080`, dashboard Wazuh sur `https://localhost:8443` ;
-- `ssh cyberlab-kali` ouvre un shell root sur Kali, en rebondissant par le serveur. Cette entrée fonctionne aussi avec l'extension Remote-SSH de VS Code.
+- `ssh cyberlab-kali` ouvre un shell root sur Kali. Kali n'ayant aucun port réseau, la connexion SSH passe par `docker exec` sur le serveur : il faut que ton utilisateur du serveur puisse lancer `docker` sans `sudo` (groupe `docker`). Cette entrée fonctionne aussi avec l'extension Remote-SSH de VS Code.
 
 À la première connexion, `ssh` affiche l'empreinte de la clé d'hôte de Kali. Pour la comparer, elle est écrite au démarrage dans les logs du conteneur :
 
@@ -193,7 +192,7 @@ Cette clé est créée au premier démarrage et rangée dans le volume `kali_hom
 
 Sans clé dans `KALI_SSH_PUBKEY`, le SSH de Kali est désactivé ; on peut toujours passer par le serveur : `ssh -t cyberlab docker exec -it cyberlab-kali bash`.
 
-> Pour exposer directement un service (par exemple `KALI_SSH_BIND=0.0.0.0`), attention : les ports publiés par Docker contournent les règles `ufw` de l'hôte. Le SSH de Kali n'accepte que les clés, jamais les mots de passe.
+> Pour exposer directement un service (par exemple `NGINX_BIND=0.0.0.0`), attention : les ports publiés par Docker contournent les règles `ufw` de l'hôte. Le SSH de Kali n'accepte que les clés, jamais les mots de passe, et n'écoute que sur `127.0.0.1` à l'intérieur du conteneur.
 
 ## Monitoring (Wazuh)
 
@@ -314,12 +313,12 @@ Les décodeurs et les règles se testent aussi sans générer de trafic, avec `w
 
 ## Utiliser la machine Kali
 
-Le conteneur `cyberlab-kali` n'est relié qu'au réseau `attack` : il ne peut joindre que `nginx`. Il dispose de `curl`, `nmap`, `netcat`, `dig`, `ping`, etc.
+Le conteneur `cyberlab-kali` n'est relié qu'au réseau `star_wars` : il ne peut joindre que `nginx` (voir [Isolement de Kali](#isolement-de-kali)). Il dispose de `curl`, `nmap`, `netcat`, `dig`, `ping`, etc.
 
 Accès :
 
 - depuis l'hôte : `docker exec -it cyberlab-kali bash` ;
-- en SSH, avec une clé publique déclarée dans `KALI_SSH_PUBKEY` : `ssh -p 2222 root@127.0.0.1` sur le serveur, ou `ssh cyberlab-kali` depuis un autre PC (voir [Déploiement sur un serveur](#2-sur-le-pc)). L'authentification par mot de passe est désactivée.
+- en SSH, avec une clé publique déclarée dans `KALI_SSH_PUBKEY` : `ssh cyberlab-kali` depuis un autre PC (voir [Déploiement sur un serveur](#2-sur-le-pc)). Sur le serveur lui-même : `ssh -o ProxyCommand="docker exec -i cyberlab-kali nc 127.0.0.1 22" -o HostKeyAlias=cyberlab-kali root@cyberlab-kali`. L'authentification par mot de passe est désactivée.
 
 ```
 # depuis Kali :
@@ -329,9 +328,28 @@ curl -X POST -H "Content-Type: application/json" -d '{"login":"admin","password"
 curl http://nginx/api/products?q=clavier
 ```
 
-Le dossier `/root` est conservé dans le volume `kali_home`. Les paquets installés avec `apt` sont perdus quand le conteneur est recréé : pour les garder, les ajouter dans [kali/dockerfile](kali/dockerfile).
+Le dossier `/root` est conservé dans le volume `kali_home`. Kali n'ayant pas accès à Internet, `apt install` ne fonctionne pas dans le conteneur : les outils supplémentaires s'ajoutent dans [kali/dockerfile](kali/dockerfile), puis `docker compose up -d --build kali` (la construction de l'image, elle, a accès à Internet).
 
-Le conteneur reçoit uniquement les capacités `NET_RAW` et `NET_ADMIN` (nécessaires à `nmap` et aux outils réseau). Il ne tourne **pas** en mode `privileged`, ce qui limite ce qu'une commande lancée dans Kali peut faire sur l'hôte.
+### Isolement de Kali
+
+Kali doit rester enfermée dans `star_wars` : elle ne peut parler qu'à `nginx`, jamais à Internet, à la box, au réseau local ou aux autres réseaux Docker (`app`, `db` et Wazuh restent hors de portée). Deux verrous indépendants le garantissent :
+
+1. **Aucune route vers l'extérieur.** `star_wars` est un réseau interne (`internal: true` dans [compose.yaml](compose.yaml)) : Docker ne lui donne ni passerelle, ni NAT, ni résolution DNS des noms externes. Kali n'a pas la capacité `NET_ADMIN` et ne peut donc pas s'ajouter de route, ni changer d'adresse.
+2. **Le pare-feu de l'hôte bloque.** Pour un réseau interne, Docker pose sur l'hôte des règles qui jettent tout paquet cherchant à sortir de `star_wars`. Même si Kali arrivait à se donner une route, ses paquets n'iraient pas plus loin.
+
+Kali garde `NET_RAW`, qui suffit à `nmap` (y compris les scans SYN) et à `ping`. Elle ne tourne **pas** en mode `privileged`. Les capacités de fichier des outils sont retirées à la construction de l'image : `nmap` demande `cap_net_admin` et refuserait sinon de démarrer (« Operation not permitted »). Ce retrait couvre aussi les outils ajoutés plus tard dans [kali/dockerfile](kali/dockerfile).
+
+Kali n'a donc aucun port publié : le SSH passe par `docker exec` (voir plus haut). Ne pas ajouter d'autre réseau ni de `ports:` au service `kali`, ce qui casserait cet isolement.
+
+Pour le vérifier sur le serveur, depuis Kali :
+
+```
+ip route                          # une seule route, celle de star_wars ; pas de "default"
+ping -c 2 -W 2 1.1.1.1            # échec : Network is unreachable
+getent hosts example.com          # aucune réponse : pas de DNS externe
+curl -m 5 http://192.168.1.1      # adresse de la box ou d'une machine du réseau local : échec
+curl -s -o /dev/null -w '%{http_code}\n' http://nginx/   # 200 : le laboratoire reste joignable
+```
 
 ## Endpoints API
 
@@ -479,7 +497,7 @@ Mesures en place :
 - l'API tourne avec `gunicorn`, sous un utilisateur non-root ;
 - l'API refuse de démarrer sans `SECRET_KEY` ; l'image Docker en génère une aléatoire quand `.env` n'en fournit pas ;
 - tous les ports publiés sont liés à `127.0.0.1` par défaut ; l'API et la base ne sont joignables que depuis `monitoring_network` ;
-- Kali est isolée dans le réseau `attack`, ne dispose que de `NET_RAW` / `NET_ADMIN`, et son SSH n'accepte que les clés.
+- Kali est enfermée dans le réseau interne `star_wars` (ni Internet, ni réseau local), sans `NET_ADMIN` ni port publié ; son SSH n'accepte que les clés.
 
 ## Structure du dépôt
 - [compose.yaml](compose.yaml) — composition principale (`app`, `nginx`, `db`, `kali`)

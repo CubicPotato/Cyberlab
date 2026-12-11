@@ -16,7 +16,7 @@ if [ -n "${KALI_SSH_PUBKEY:-}" ]; then
     fi
 
     /usr/sbin/sshd
-    echo "kali: sshd started (public key authentication only)"
+    echo "kali: sshd started on 127.0.0.1 (public key only, reach it through docker exec)"
     ssh-keygen -lf "$host_keys/ssh_host_ed25519_key.pub"
 else
     echo "kali: KALI_SSH_PUBKEY is empty, SSH disabled (use docker exec)"

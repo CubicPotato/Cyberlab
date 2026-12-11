@@ -64,13 +64,14 @@ services:
     volumes:
       # le dossier personnel (scripts, notes, historique) survit à la recréation du conteneur
       - kali_home:/root
-    # SSH par clé uniquement ; par défaut sur la boucle locale du serveur (voir README)
-    ports:
-      - "${KALI_SSH_BIND:-127.0.0.1}:${KALI_SSH_PORT:-2222}:22"
+    # Aucun port publié : un réseau interne ne le permet pas. Le SSH passe par
+    # "docker exec" (ProxyCommand, voir README), sans aucune connexion réseau vers Kali.
+    # NET_RAW suffit à nmap (scans SYN, ping). Pas de NET_ADMIN : Kali ne peut pas modifier
+    # ses routes ni ses adresses pour tenter de sortir de star_wars.
     cap_add:
-    - NET_RAW
-    - NET_ADMIN
+      - NET_RAW
     restart: unless-stopped
+    # uniquement star_wars : ne jamais ajouter d'autre réseau à Kali
     networks:
       - attack
 
@@ -106,5 +107,9 @@ networks:
   monitoring:
     name: monitoring_network
 
+  # Réseau interne : ni passerelle, ni NAT, ni DNS externe. Ses membres (kali, nginx) se
+  # parlent entre eux, mais rien n'en sort : ni Internet, ni le réseau local (box), ni
+  # les autres réseaux Docker.
   attack:
     name: star_wars
+    internal: true
