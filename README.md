@@ -19,6 +19,7 @@ Ce README présente l'architecture, l'installation (en local ou sur un serveur),
 - [Déploiement sur un serveur](#déploiement-sur-un-serveur)
 - [Monitoring (Wazuh)](#monitoring-wazuh)
 - [Règles de détection](#règles-de-détection)
+- [Mode vulnérable (failles volontaires)](#mode-vulnérable-failles-volontaires)
 - [Utiliser la machine Kali](#utiliser-la-machine-kali)
 - [Endpoints API](#endpoints-api)
 - [Développement local (API)](#développement-local-api)
@@ -310,6 +311,44 @@ done
 ```
 
 Les décodeurs et les règles se testent aussi sans générer de trafic, avec `wazuh-logtest` (voir [Tests](#tests)).
+
+## Mode vulnérable (failles volontaires)
+
+Par défaut, l'application est **durcie** : c'est un lab de *détection*, pas d'exploitation (voir
+[Sécurité et limites connues](#sécurité-et-limites-connues)). Pour l'entraînement à l'attaque, des
+**failles volontaires** s'ouvrent une par une via des variables d'environnement, **toutes
+désactivées par défaut**. À n'utiliser que dans ce lab isolé, jamais sur un vrai service.
+
+Activer une faille : mettre son drapeau à `1` dans le `.env`, puis reconstruire les services
+concernés :
+
+```
+docker compose up -d --build app nginx
+```
+
+Au démarrage, l'API journalise un avertissement listant les failles actives
+(`CyberLab en MODE VULNÉRABLE (lab) — failles actives : ...`).
+
+| Drapeau (`.env`) | Faille | Où | Exploitation | Détection attendue |
+|---|---|---|---|---|
+| `VULN_SQLI` | Injection SQL sur la recherche | `GET /api/products?q=` | `sqlmap -u "http://<cible>/api/products?q=x" --batch` | 31103 / 31106 |
+| `VULN_IDOR` | Référence directe non contrôlée : notes d'autrui | `GET`/`DELETE /api/notes/<id>` | énumération des id avec un compte `user` | — |
+| `VULN_PRIVESC` | Mass assignment : rôle lu dans le corps de l'inscription | `POST /api/register` avec `{"login","password","role":"admin"}` | compte admin créé directement | 100222 |
+| `VULN_WEAK_CREDS` | Compte à mot de passe faible | compte `demo` / `password123` | `hydra` + rockyou sur `POST /api/login` | 100204 puis **100205** |
+| `VULN_EXPOSED_FILES` | Fichiers sensibles leurres servis par nginx | `/.env`, `/.git/HEAD`, `/.git/config`, `/backup.sql` | `gobuster`/`feroxbuster` puis lecture | 100112 |
+
+Précisions :
+
+- **`VULN_WEAK_CREDS`** : le compte faible est (ré)appliqué à chaque `init-db` (au démarrage du
+  conteneur `app`), donc changer le drapeau prend effet au prochain `up` sans recréer la base. Login
+  et mot de passe configurables via `VULN_WEAK_LOGIN` / `VULN_WEAK_PASSWORD`.
+- **`VULN_PRIVESC`** : une inscription en `admin` émet aussi un événement `role_changed`, pour que
+  Wazuh la détecte (règle 100222).
+- **`VULN_EXPOSED_FILES`** : les fichiers sont des **leurres** (aucune vraie valeur), écrits dans
+  `/srv/leak` par `nginx/40-cyberlab-leak.sh` au démarrage du conteneur ; drapeau à `0`, les cibles
+  n'existent pas et nginx renvoie 404.
+- Revenir au mode durci : remettre les drapeaux à `0` et `docker compose up -d --build app nginx`
+  (le compte `demo` éventuellement créé subsiste jusqu'à une recréation de la base, `down -v`).
 
 ## Utiliser la machine Kali
 

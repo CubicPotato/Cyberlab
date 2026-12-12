@@ -1,4 +1,4 @@
-from flask import jsonify
+from flask import current_app, jsonify
 
 from ..auth import current_user
 from ..extension import auth, db
@@ -17,6 +17,10 @@ def _get_accessible_note(note_id):
     note = db.session.get(Note, note_id)
     if note is None:
         return None, (jsonify({"error": "note not found"}), 404)
+    # FAILLE VOLONTAIRE (lab) : si VULN_IDOR, aucun contrôle de propriété -> IDOR
+    # (lecture/suppression des notes de n'importe quel utilisateur par son id).
+    if current_app.config.get("VULN_IDOR"):
+        return note, None
     if note.owner_id != user.id and not user.is_admin:
         security_event("access_denied", status=404, user=user.login, target=f"note:{note_id}")
         return None, (jsonify({"error": "note not found"}), 404)

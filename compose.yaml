@@ -21,6 +21,13 @@ services:
       SECRET_KEY: ${SECRET_KEY:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-12345}
       TOKEN_TTL: ${TOKEN_TTL:-3600}
+      # Failles volontaires du lab (défaut OFF) — voir .env.example / README.
+      VULN_SQLI: ${VULN_SQLI:-0}
+      VULN_IDOR: ${VULN_IDOR:-0}
+      VULN_PRIVESC: ${VULN_PRIVESC:-0}
+      VULN_WEAK_CREDS: ${VULN_WEAK_CREDS:-0}
+      VULN_WEAK_LOGIN: ${VULN_WEAK_LOGIN:-demo}
+      VULN_WEAK_PASSWORD: ${VULN_WEAK_PASSWORD:-password123}
     depends_on:
       db:
         condition: service_healthy
@@ -39,6 +46,9 @@ services:
     build:
       context: ./nginx
     # 127.0.0.1 par défaut : sur un serveur, y accéder par un tunnel SSH (voir README)
+    environment:
+      # Faille volontaire du lab (défaut OFF) : expose /.env, /.git, /backup.sql (leurres).
+      VULN_EXPOSED_FILES: ${VULN_EXPOSED_FILES:-0}
     ports:
       - "${NGINX_BIND:-127.0.0.1}:${NGINX_PORT:-8080}:80"
     depends_on:

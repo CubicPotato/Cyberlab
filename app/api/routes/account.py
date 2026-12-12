@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..auth import authenticate, current_user, generate_token
 from ..extension import auth, db
-from ..models import User
+from ..models import ROLES, User
 from ..security_log import security_event
 from . import bp, json_body
 
@@ -50,8 +50,16 @@ def register():
             "error": f"password must be {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} characters"
         }), 400
 
-    # le rôle n'est jamais lu dans la requête : un compte créé ici est toujours "user"
-    user = User(login=login, role="user")
+    # Durci : le rôle n'est jamais lu dans la requête, un compte créé ici est toujours "user".
+    # FAILLE VOLONTAIRE (lab) : si VULN_PRIVESC, le rôle est lu depuis le corps (mass assignment),
+    # ce qui permet un self-register en admin.
+    role = "user"
+    if current_app.config.get("VULN_PRIVESC"):
+        requested = data.get("role")
+        if isinstance(requested, str) and requested in ROLES:
+            role = requested
+
+    user = User(login=login, role=role)
     user.set_password(password)
     db.session.add(user)
     try:
@@ -61,6 +69,9 @@ def register():
         return jsonify({"error": "login already taken"}), 409
 
     security_event("user_registered", status=201, user=login)
+    if role == "admin":
+        # élévation par mass-assignment : tracée pour Wazuh (règle 100222)
+        security_event("role_changed", status=201, user=login, target=f"{login}:admin")
     return jsonify(user.to_dict()), 201
 
 

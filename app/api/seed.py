@@ -1,10 +1,12 @@
 """Création du schéma et des données de démonstration (commande `flask --app api init-db`)."""
+import os
 import secrets
 
 from sqlalchemy import inspect, text
 
 from .extension import db
 from .models import HASH_PREFIXES, Note, Product, User
+from .vuln import env_flag
 
 DEMO_PRODUCTS = [
     ("Clavier mécanique", "Switchs rouges, rétroéclairage RGB, disposition AZERTY.", 89.90, 25),
@@ -84,4 +86,24 @@ def _seed(admin_password: str) -> None:
             for name, description, price, stock in DEMO_PRODUCTS
         )
 
+    _seed_weak_account()
+
     db.session.commit()
+
+
+def _seed_weak_account() -> None:
+    """FAILLE VOLONTAIRE (lab) : compte à mot de passe faible pour que le bruteforce aboutisse.
+
+    Active uniquement si VULN_WEAK_CREDS=1. Le mot de passe est (ré)appliqué à chaque init-db
+    pour que le changement de flag prenne effet sans recréer la base. Login et mot de passe
+    configurables via VULN_WEAK_LOGIN / VULN_WEAK_PASSWORD.
+    """
+    if not env_flag("VULN_WEAK_CREDS"):
+        return
+    login = os.getenv("VULN_WEAK_LOGIN") or "demo"
+    password = os.getenv("VULN_WEAK_PASSWORD") or "password123"
+    user = _get_user(login)
+    if user is None:
+        user = User(login=login, role="user")
+        db.session.add(user)
+    user.set_password(password)

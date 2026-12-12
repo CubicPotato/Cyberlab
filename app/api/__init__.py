@@ -11,6 +11,7 @@ from . import auth as auth_module  # noqa: F401  # enregistre les callbacks d'au
 from .extension import db
 from .security_log import configure_logging
 from .seed import init_db
+from .vuln import enabled_vulns, env_flag
 
 load_dotenv()
 
@@ -54,6 +55,10 @@ def create_app(test_config=None):
         SQLALCHEMY_ENGINE_OPTIONS={"pool_pre_ping": True},
         SECRET_KEY=os.getenv("SECRET_KEY"),
         TOKEN_TTL=int(os.getenv("TOKEN_TTL") or 3600),
+        # Failles volontaires du lab (défaut OFF). Voir .env.example.
+        VULN_SQLI=env_flag("VULN_SQLI"),
+        VULN_IDOR=env_flag("VULN_IDOR"),
+        VULN_PRIVESC=env_flag("VULN_PRIVESC"),
     )
 
     if test_config is None:
@@ -63,6 +68,12 @@ def create_app(test_config=None):
         app.config.from_mapping(test_config)
 
     _check_secret_key(app)
+
+    active_vulns = enabled_vulns()
+    if active_vulns:
+        app.logger.warning(
+            "CyberLab en MODE VULNÉRABLE (lab) — failles actives : %s", ", ".join(active_vulns)
+        )
 
     # init_app doit venir APRÈS le chargement de la config :
     # Flask-SQLAlchemy 3 crée le moteur à ce moment-là avec l'URI courante.

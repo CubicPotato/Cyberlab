@@ -1,5 +1,5 @@
-from flask import jsonify, request
-from sqlalchemy import or_
+from flask import current_app, jsonify, request
+from sqlalchemy import or_, text as sql_text
 
 from ..auth import admin_required, current_user
 from ..extension import auth, db
@@ -18,7 +18,28 @@ def _contains_pattern(text: str) -> str:
 
 @bp.get("/products")
 def list_products():
-    query = request.args.get("q", "", type=str).strip()[:100]
+    raw = request.args.get("q", "", type=str)
+    if current_app.config.get("VULN_SQLI") and raw:
+        # FAILLE VOLONTAIRE (lab) : requête construite par concaténation de chaînes, donc
+        # injectable (sqlmap). Active uniquement si VULN_SQLI=1 ; sinon on garde l'ORM paramétré.
+        sql = (
+            "SELECT id, name, description, price, stock FROM products "
+            "WHERE name LIKE '%" + raw + "%' OR description LIKE '%" + raw + "%' "
+            "ORDER BY id LIMIT " + str(MAX_RESULTS)
+        )
+        rows = db.session.execute(sql_text(sql)).mappings().all()
+        return jsonify({"items": [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "description": row["description"],
+                "price": float(row["price"]) if row["price"] is not None else None,
+                "stock": row["stock"],
+            }
+            for row in rows
+        ]})
+
+    query = raw.strip()[:100]
     stmt = db.select(Product).order_by(Product.id).limit(MAX_RESULTS)
     if query:
         pattern = _contains_pattern(query)
